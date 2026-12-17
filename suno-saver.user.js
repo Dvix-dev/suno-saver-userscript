@@ -627,7 +627,6 @@
       panel.classList.add('dragging');
       e.preventDefault();
     });
-    head.addEventListener('dblclick', resetPos);
     head.addEventListener('pointermove', function (e) {
       if (drag) placePanel(panel, e.clientX - drag.dx, e.clientY - drag.dy);
     });
