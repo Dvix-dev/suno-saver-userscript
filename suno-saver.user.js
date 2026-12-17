@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Suno Saver
 // @namespace    https://github.com/Dvix-dev/suno-saver-userscript
-// @version      1.6.0
+// @version      1.7.0
 // @description  Detecta el audio que Suno ya reproduce, lo descifra (esquema Mango) y lo guarda como .m4a, .mp4 o .wav.
 // @homepageURL  https://github.com/Dvix-dev/suno-saver-userscript
 // @supportURL   https://github.com/Dvix-dev/suno-saver-userscript/issues
@@ -10,6 +10,7 @@
 // @match        https://suno.com/*
 // @match        https://*.suno.com/*
 // @grant        GM_xmlhttpRequest
+// @grant        GM_openInTab
 // @connect      *
 // @run-at       document-idle
 // ==/UserScript==
@@ -17,7 +18,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.6.0';
+  const VERSION = '1.7.0';
   const PANEL_ID = 'suno-saver-panel';
   const STYLE_ID = 'suno-saver-style';
   const TIP_ID = 'suno-saver-tip';
@@ -59,14 +60,16 @@
     try {
       const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
       const max = Number(s.listMax);
+      const updates = s.updates !== false;
       return {
         ext: ['m4a', 'mp4', 'wav'].indexOf(s.ext) >= 0 ? s.ext : 'm4a',
         artist: s.artist !== false,
-        updates: s.updates !== false,
+        updates: updates,
+        autoUpdate: updates && s.autoUpdate === true,
         listMax: [0, 10, 30, 50].indexOf(max) >= 0 ? max : 30,
       };
     } catch (e) {
-      return { ext: 'm4a', artist: true, updates: true, listMax: 30 };
+      return { ext: 'm4a', artist: true, updates: true, autoUpdate: false, listMax: 30 };
     }
   }
 
@@ -415,6 +418,16 @@
     if (panel) panel.querySelector('.set-msg').textContent = text;
   }
 
+  function openUpdate() {
+    const url = RAW_SCRIPT + '?t=' + Date.now();
+    try {
+      if (typeof GM_openInTab === 'function') GM_openInTab(url, { active: true, insert: true });
+      else window.open(url, '_blank', 'noopener');
+    } catch (e) {
+      window.open(url, '_blank', 'noopener');
+    }
+  }
+
   function checkUpdates(manual) {
     if (!manual && !settings.updates) return;
     setSettingMsg('Comprobando…');
@@ -430,9 +443,18 @@
         }
         if (cmpVer(m[1], VERSION) > 0) {
           if (settings.updates) {
-            setNotice('Nueva versión ' + m[1] + ' disponible (tienes ' + VERSION + '). Ver en GitHub', REPO_URL);
+            if (settings.autoUpdate) {
+              setNotice('Actualizando a la versión ' + m[1] + '…', REPO_URL);
+              setSettingMsg('Actualizando a ' + m[1] + '…');
+              openUpdate();
+            } else {
+              setNotice('Nueva versión ' + m[1] + ' disponible (tienes ' + VERSION + '). Ver en GitHub', REPO_URL);
+              setSettingMsg('Hay una versión nueva: ' + m[1]);
+              if (confirm('Hay una versión nueva (' + m[1] + '). ¿Actualizar ahora?')) openUpdate();
+            }
+          } else {
+            setSettingMsg('Hay una versión nueva: ' + m[1]);
           }
-          setSettingMsg('Hay una versión nueva: ' + m[1]);
         } else {
           setNotice('');
           setSettingMsg('Estás al día (v' + VERSION + ').');
@@ -482,6 +504,8 @@
       '#' + PANEL_ID + '.settings-open .now,#' + PANEL_ID + '.settings-open .list,#' + PANEL_ID + '.settings-open .foot{display:none}',
       '#' + PANEL_ID + ' .set-row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:7px}',
       '#' + PANEL_ID + ' .set-row label{display:flex;align-items:center;gap:6px}',
+      '#' + PANEL_ID + ' .set-sub{margin-left:20px}',
+      '#' + PANEL_ID + ' .set-sub.off{opacity:.45}',
       '#' + PANEL_ID + ' .set-actions{display:flex;gap:6px;margin-bottom:6px}',
       '#' + PANEL_ID + ' .set-msg{color:#9a9a9a;font-size:11px;min-height:16px}',
       '#' + PANEL_ID + '.collapsed .now,#' + PANEL_ID + '.collapsed .list,#' + PANEL_ID + '.collapsed .foot,#' + PANEL_ID + '.collapsed .settings,#' + PANEL_ID + '.collapsed .notice{display:none}',
@@ -525,6 +549,7 @@
       '<select class="set-ext"><option value="m4a">M4A (original)</option><option value="mp4">MP4 (original)</option><option value="wav">WAV (convertido)</option></select></div>' +
       '<div class="set-row"><label><input type="checkbox" class="set-artist"> Incluir artista en el nombre</label></div>' +
       '<div class="set-row"><label><input type="checkbox" class="set-updates"> Avisar de nuevas versiones</label></div>' +
+      '<div class="set-row set-sub"><label><input type="checkbox" class="set-auto"> Actualizar automáticamente</label></div>' +
       '<div class="set-row"><span>Pistas en la lista</span>' +
       '<select class="set-max"><option value="10">10</option><option value="30">30</option><option value="50">50</option><option value="0">Todas</option></select></div>' +
       '<div class="set-actions"><button type="button" class="set-check">Buscar actualizaciones</button>' +
@@ -557,11 +582,27 @@
       saveSettings();
     });
 
+    const autoRow = q('.set-sub');
+    const autoChk = q('.set-auto');
+    const syncAuto = function () {
+      autoChk.disabled = !settings.updates;
+      autoChk.checked = settings.autoUpdate;
+      autoRow.classList.toggle('off', !settings.updates);
+    };
+    autoChk.checked = settings.autoUpdate;
+    syncAuto();
+    autoChk.addEventListener('change', function () {
+      settings.autoUpdate = autoChk.checked && settings.updates;
+      saveSettings();
+    });
+
     const updChk = q('.set-updates');
     updChk.checked = settings.updates;
     updChk.addEventListener('change', function () {
       settings.updates = updChk.checked;
+      if (!settings.updates) settings.autoUpdate = false;
       saveSettings();
+      syncAuto();
       if (settings.updates) checkUpdates(false);
       else setNotice('');
     });
