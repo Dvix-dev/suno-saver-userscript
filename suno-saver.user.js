@@ -1,8 +1,12 @@
 // ==UserScript==
 // @name         Suno Saver
-// @namespace    https://suno-saver.local/
-// @version      1.2.0
+// @namespace    https://github.com/Dvix-dev/suno-saver-userscript
+// @version      1.3.0
 // @description  Detecta el audio que Suno ya reproduce, lo descifra (esquema Mango) y lo guarda como .m4a.
+// @homepageURL  https://github.com/Dvix-dev/suno-saver-userscript
+// @supportURL   https://github.com/Dvix-dev/suno-saver-userscript/issues
+// @updateURL    https://raw.githubusercontent.com/Dvix-dev/suno-saver-userscript/main/suno-saver.user.js
+// @downloadURL  https://raw.githubusercontent.com/Dvix-dev/suno-saver-userscript/main/suno-saver.user.js
 // @match        https://suno.com/*
 // @match        https://*.suno.com/*
 // @grant        GM_xmlhttpRequest
@@ -33,11 +37,7 @@
     return m ? m[0] : '';
   }
 
-  function addTrack(url) {
-    if (!isAudioUrl(url)) return;
-    const clean = url.split('#')[0];
-    if (tracks.has(clean)) return;
-
+  function readMeta() {
     let title = '';
     let artist = '';
     const md = navigator.mediaSession && navigator.mediaSession.metadata;
@@ -49,17 +49,34 @@
       const t = (document.title || '').replace(/\s*\|\s*Suno.*$/i, '').trim();
       if (t && !/^suno$/i.test(t)) title = t;
     }
+    return { title: title, artist: artist };
+  }
 
-    tracks.set(clean, { url: clean, clipId: clipIdFrom(clean), title: title, artist: artist });
+  // La metadata puede llegar un poco después que la URL: actualiza la última pista.
+  function refreshMeta() {
+    const all = Array.from(tracks.values());
+    const last = all[all.length - 1];
+    if (!last) return;
+    const meta = readMeta();
+    if (meta.title && (last.title !== meta.title || last.artist !== meta.artist)) {
+      last.title = meta.title;
+      last.artist = meta.artist;
+      render();
+    }
+  }
+
+  function addTrack(url) {
+    if (!isAudioUrl(url)) return;
+    const clean = url.split('#')[0];
+    if (tracks.has(clean)) return;
+    const meta = readMeta();
+    tracks.set(clean, { url: clean, clipId: clipIdFrom(clean), title: meta.title, artist: meta.artist });
     render();
   }
 
-  function scan() {
+  function scanAudioElements() {
     document.querySelectorAll('audio').forEach(function (a) {
       addTrack(a.currentSrc || a.src);
-    });
-    performance.getEntriesByType('resource').forEach(function (e) {
-      addTrack(e.name);
     });
   }
 
@@ -135,6 +152,7 @@
   async function save(t) {
     if (busy) return;
     busy = true;
+    refreshMeta();
     render();
     try {
       const raw = await downloadBytes(t.url);
@@ -245,10 +263,20 @@
   // --- Arranque ---
 
   render();
-  scan();
-  document.addEventListener('play', scan, true);
+  scanAudioElements();
+  try {
+    new PerformanceObserver(function (list) {
+      list.getEntries().forEach(function (e) { addTrack(e.name); });
+    }).observe({ type: 'resource', buffered: true });
+  } catch (e) {
+    performance.getEntriesByType('resource').forEach(function (e) { addTrack(e.name); });
+  }
+  document.addEventListener('play', function () {
+    scanAudioElements();
+    refreshMeta();
+  }, true);
   setInterval(function () {
-    scan();
+    refreshMeta();
     if (document.body && !document.getElementById(PANEL_ID)) render();
   }, 1500);
 })();

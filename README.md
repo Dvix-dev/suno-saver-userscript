@@ -1,4 +1,4 @@
-# Suno Saver
+# suno-saver-userscript
 
 Userscript de Tampermonkey que guarda el audio que Suno ya reproduce, sin usar el botón de descarga.
 
@@ -19,14 +19,14 @@ Pasos para descifrar:
 
 El script detecta la URL del audio de dos formas:
 
-1. Lee las entradas de recursos del navegador (`performance.getEntriesByType('resource')`). Aquí aparece el `.m4a` que pide el reproductor.
-2. Lee `currentSrc` de los elementos `<audio>`.
+1. Escucha los recursos que carga la página con `PerformanceObserver` (tipo `resource`). Ahí aparece el `.m4a` que pide el reproductor.
+2. Lee `currentSrc` de los elementos `<audio>` cuando empieza una reproducción.
 
-Al pulsar **Guardar**, el script descarga los bytes con `GM_xmlhttpRequest`, pide la clave sin cookies, descifra con WebCrypto y guarda el `.m4a`.
+El título y el artista salen de `navigator.mediaSession`. Si llegan un poco después que la URL, el script actualiza la última pista.
+
+Al pulsar **Guardar**, el script descarga los bytes con `GM_xmlhttpRequest`, pide la clave sin cookies, descifra con WebCrypto y guarda el `.m4a`. El nombre del archivo es `Artista - Título.m4a`; si no hay datos, usa `suno-<id>.m4a`.
 
 Comprobado fuera del navegador (Node + WebCrypto) con el clip `cb35c04b-bf7d-49d9-89f7-35ac9434ea88`: el resultado empieza por `ftypisom` y `ffprobe` lo lee como M4A válido: Opus a 48 kHz, estéreo, 3:51 de duración, 135 kb/s.
-
-Para el nombre del archivo usa los datos de `navigator.mediaSession` (título y artista). Si no hay datos, usa el ID del clip.
 
 ## Instalación
 
@@ -47,4 +47,4 @@ Para el nombre del archivo usa los datos de `navigator.mediaSession` (título y 
 
 ## Seguridad
 
-El `curl` que compartiste incluye tu token Bearer, cookies de sesión y tu correo. No lo publiques. Si ya lo compartiste, cierra sesión en Suno y vuelve a entrar para invalidar la sesión.
+Las capturas de red de Suno incluyen el token Bearer, las cookies de sesión y el correo de la cuenta. No publiques capturas sin borrar esos datos. Si compartes una por error, cierra sesión en Suno y vuelve a entrar para invalidar la sesión.
