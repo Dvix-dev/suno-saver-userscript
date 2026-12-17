@@ -1,0 +1,50 @@
+# Suno Saver
+
+Userscript de Tampermonkey que guarda el audio que Suno ya reproduce, sin usar el botón de descarga.
+
+## Cómo funciona (esquema Mango)
+
+El archivo `.m4a` que pide el reproductor está cifrado. Comprobado así:
+
+- El GET al CDN devuelve bytes sin cabecera `ftyp`; `ffprobe` falla con "moov atom not found".
+- Al reproducir, la web llama a `POST https://suno.com/a/api/mango/rights` con `{content_params: {content_id: <clip-id>, content_type: "clip"}}`.
+- La respuesta trae `key`, `iv` y `glt` (token de invitado). Importante: hay que pedirla sin cookies. Con sesión, Suno no manda `glt`.
+
+Pasos para descifrar:
+
+1. `userKey = SHA-256(glt)` (bytes UTF-8).
+2. `key` e `iv` llegan en base64, envueltos con AES-GCM: los 12 primeros bytes son el nonce, el resto es cifrado + etiqueta. Los datos adicionales (AAD) son el ID del clip en texto.
+3. Con esas dos piezas sale una clave AES y un contador de 16 bytes.
+4. El audio es AES-CTR de 128 bits (contador inicial = el bloque descifrado de `iv`). Con WebCrypto basta una llamada a `decrypt` para el archivo entero, porque los `ArrayBuffer` completos son pequeños.
+
+El script detecta la URL del audio de dos formas:
+
+1. Lee las entradas de recursos del navegador (`performance.getEntriesByType('resource')`). Aquí aparece el `.m4a` que pide el reproductor.
+2. Lee `currentSrc` de los elementos `<audio>`.
+
+Al pulsar **Guardar**, el script descarga los bytes con `GM_xmlhttpRequest`, pide la clave sin cookies, descifra con WebCrypto y guarda el `.m4a`.
+
+Comprobado fuera del navegador (Node + WebCrypto) con el clip `cb35c04b-bf7d-49d9-89f7-35ac9434ea88`: el resultado empieza por `ftypisom` y `ffprobe` lo lee como M4A válido: Opus a 48 kHz, estéreo, 3:51 de duración, 135 kb/s.
+
+Para el nombre del archivo usa los datos de `navigator.mediaSession` (título y artista). Si no hay datos, usa el ID del clip.
+
+## Instalación
+
+1. Instala la extensión Tampermonkey en tu navegador.
+2. Abre el panel de Tampermonkey → **Crear un script nuevo**.
+3. Borra el contenido de ejemplo y pega `suno-saver.user.js`.
+4. Guarda (Ctrl+S) y recarga `https://suno.com/`.
+5. Reproduce una canción. Aparece un panel abajo a la derecha con la lista de pistas detectadas.
+6. Pulsa **Guardar canción actual** o **Guardar** en la fila que quieras.
+
+## Notas
+
+- El archivo guardado es Opus dentro de `.m4a` (el mismo audio de la reproducción). Lo leen Chrome, Edge, VLC y la mayoría de reproductores actuales. Si un reproductor antiguo no lo abre, conviértelo:
+  `ffmpeg -i cancion.m4a -c:a libmp3lame -q:a 2 cancion.mp3`
+- No da WAV ni stems.
+- Si Suno cambia el esquema (por ejemplo, quita `glt` anónimo o cambia el AAD), el script dejará de descifrar y avisará con un error.
+- Va contra los términos de Suno. Una copia capturada no es una descarga permitida para uso comercial. Úsalo con tus propias canciones y bajo tu responsabilidad.
+
+## Seguridad
+
+El `curl` que compartiste incluye tu token Bearer, cookies de sesión y tu correo. No lo publiques. Si ya lo compartiste, cierra sesión en Suno y vuelve a entrar para invalidar la sesión.
