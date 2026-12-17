@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Suno Saver
 // @namespace    https://github.com/Dvix-dev/suno-saver-userscript
-// @version      1.4.0
-// @description  Detecta el audio que Suno ya reproduce, lo descifra (esquema Mango) y lo guarda como .m4a.
+// @version      1.5.0
+// @description  Detecta el audio que Suno ya reproduce, lo descifra (esquema Mango) y lo guarda como .m4a o .wav.
 // @homepageURL  https://github.com/Dvix-dev/suno-saver-userscript
 // @supportURL   https://github.com/Dvix-dev/suno-saver-userscript/issues
 // @updateURL    https://raw.githubusercontent.com/Dvix-dev/suno-saver-userscript/main/suno-saver.user.js
@@ -17,12 +17,24 @@
 (function () {
   'use strict';
 
+  const VERSION = '1.5.0';
   const PANEL_ID = 'suno-saver-panel';
   const STYLE_ID = 'suno-saver-style';
+  const TIP_ID = 'suno-saver-tip';
   const RIGHTS_URL = 'https://suno.com/a/api/mango/rights';
-  const tracks = new Map(); // url -> { url, clipId, title, artist }
+  const CLIP_API = 'https://studio-api.prod.suno.com/api/clip/';
+  const REPO_URL = 'https://github.com/Dvix-dev/suno-saver-userscript';
+  const RAW_SCRIPT = 'https://raw.githubusercontent.com/Dvix-dev/suno-saver-userscript/main/suno-saver.user.js';
   const UI_KEY = 'suno-saver:ui';
+  const SETTINGS_KEY = 'suno-saver:settings';
+
+  const tracks = new Map(); // url -> { url, clipId, title, artist, info }
   let busy = false;
+  let settingsOpen = false;
+  let tipTrack = null;
+  let tipEl = null;
+
+  // --- Estado guardado (posición del panel y ajustes) ---
 
   function loadUi() {
     try {
@@ -42,6 +54,27 @@
   }
 
   const ui = loadUi();
+
+  function loadSettings() {
+    try {
+      const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+      const max = Number(s.listMax);
+      return {
+        ext: s.ext === 'wav' ? 'wav' : 'm4a',
+        artist: s.artist !== false,
+        updates: s.updates !== false,
+        listMax: [0, 10, 30, 50].indexOf(max) >= 0 ? max : 30,
+      };
+    } catch (e) {
+      return { ext: 'm4a', artist: true, updates: true, listMax: 30 };
+    }
+  }
+
+  function saveSettings() {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* sin almacenamiento */ }
+  }
+
+  const settings = loadSettings();
 
   // --- Detección ---
 
@@ -100,11 +133,109 @@
     });
   }
 
+  // --- Info de la pista (duración y versión) para el tooltip ---
+
+  const infoCache = new Map(); // clipId -> { duration, version }
+  const infoPending = new Map(); // clipId -> Promise
+
+  function formatDuration(sec) {
+    if (typeof sec !== 'number' || !isFinite(sec) || sec < 0) return '';
+    const s = Math.round(sec);
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function clipInfo(clipId) {
+    if (!clipId) return Promise.resolve(null);
+    if (infoCache.has(clipId)) return Promise.resolve(infoCache.get(clipId));
+    if (infoPending.has(clipId)) return infoPending.get(clipId);
+    const p = new Promise(function (resolve) {
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url: CLIP_API + encodeURIComponent(clipId),
+        anonymous: true,
+        timeout: 15000,
+        onload: function (res) {
+          if (res.status < 200 || res.status >= 300) return resolve(null);
+          try {
+            const c = JSON.parse(res.responseText) || {};
+            const md = c.metadata || {};
+            const info = {
+              duration: typeof md.duration === 'number' ? md.duration : null,
+              version: c.major_model_version || c.model_name || c.model || md.model || '',
+            };
+            infoCache.set(clipId, info);
+            resolve(info);
+          } catch (e) {
+            resolve(null);
+          }
+        },
+        onerror: function () { resolve(null); },
+        ontimeout: function () { resolve(null); },
+      });
+    });
+    infoPending.set(clipId, p);
+    p.then(function () { infoPending.delete(clipId); });
+    return p;
+  }
+
+  function ensureTip() {
+    if (tipEl && tipEl.isConnected) return tipEl;
+    tipEl = document.createElement('div');
+    tipEl.id = TIP_ID;
+    tipEl.style.cssText = 'position:fixed;z-index:2147483647;display:none;pointer-events:none;' +
+      'background:#222;color:#fff;border:1px solid #444;border-radius:6px;padding:4px 8px;' +
+      'font:11px/1.4 system-ui,sans-serif;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.4)';
+    document.body.appendChild(tipEl);
+    return tipEl;
+  }
+
+  function hideTip() {
+    tipTrack = null;
+    if (tipEl) tipEl.style.display = 'none';
+  }
+
+  function placeTip(el) {
+    const tip = ensureTip();
+    const r = el.getBoundingClientRect();
+    tip.style.display = 'block';
+    const w = tip.offsetWidth;
+    const h = tip.offsetHeight;
+    tip.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+    tip.style.top = (r.top - h - 6 >= 4 ? r.top - h - 6 : r.bottom + 6) + 'px';
+  }
+
+  function tipText(info) {
+    if (info === null) return 'Sin datos de duración y versión';
+    const dur = info.duration !== null ? formatDuration(info.duration) : '—';
+    const ver = info.version ? 'Suno ' + info.version : 'versión —';
+    return dur + ' · ' + ver;
+  }
+
+  function showTip(t, el) {
+    tipTrack = t;
+    const tip = ensureTip();
+    const show = function (text) {
+      tip.textContent = text;
+      placeTip(el);
+    };
+    if (t.info !== undefined) {
+      show(tipText(t.info));
+      return;
+    }
+    show('Cargando info…');
+    clipInfo(t.clipId).then(function (info) {
+      t.info = info;
+      if (tipTrack === t) show(tipText(info));
+    });
+  }
+
   // --- Descarga y descifrado ---
 
-  function fileName(t) {
-    const ext = /\.mp3(\?|$)/i.test(t.url) ? 'mp3' : 'm4a';
-    const base = [t.artist, t.title].filter(Boolean).join(' - ')
+  function fileName(t, ext) {
+    const parts = [];
+    if (settings.artist && t.artist) parts.push(t.artist);
+    if (t.title) parts.push(t.title);
+    const base = parts.join(' - ')
       .replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, ' ').trim() || ('suno-' + (t.clipId || Date.now()));
     return base.slice(0, 120) + '.' + ext;
   }
@@ -169,6 +300,47 @@
     return out;
   }
 
+  // Convierte el audio (Opus en M4A) a WAV PCM 16 bits con WebAudio.
+  async function toWav(bytes) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
+    try {
+      const buf = await ctx.decodeAudioData(bytes.slice().buffer);
+      const ch = buf.numberOfChannels;
+      const len = buf.length;
+      const sr = buf.sampleRate;
+      const out = new ArrayBuffer(44 + len * ch * 2);
+      const v = new DataView(out);
+      const wr = function (o, s) { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+      wr(0, 'RIFF');
+      v.setUint32(4, 36 + len * ch * 2, true);
+      wr(8, 'WAVE');
+      wr(12, 'fmt ');
+      v.setUint32(16, 16, true);
+      v.setUint16(20, 1, true);
+      v.setUint16(22, ch, true);
+      v.setUint32(24, sr, true);
+      v.setUint32(28, sr * ch * 2, true);
+      v.setUint16(32, ch * 2, true);
+      v.setUint16(34, 16, true);
+      wr(36, 'data');
+      v.setUint32(40, len * ch * 2, true);
+      const chans = [];
+      for (let c = 0; c < ch; c++) chans.push(buf.getChannelData(c));
+      let off = 44;
+      for (let i = 0; i < len; i++) {
+        for (let c = 0; c < ch; c++) {
+          const s = Math.max(-1, Math.min(1, chans[c][i]));
+          v.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+          off += 2;
+        }
+      }
+      return new Uint8Array(out);
+    } finally {
+      if (ctx.close) ctx.close();
+    }
+  }
+
   async function save(t) {
     if (busy) return;
     busy = true;
@@ -181,9 +353,17 @@
         if (!t.clipId) throw new Error('la URL no tiene ID de clip');
         bytes = await decrypt(t.clipId, raw);
       }
-      const type = /\.mp3(\?|$)/i.test(t.url) ? 'audio/mpeg' : 'audio/mp4';
-      const href = URL.createObjectURL(new Blob([bytes], { type: type }));
-      const a = Object.assign(document.createElement('a'), { href: href, download: fileName(t) });
+      const ext = /\.mp3(\?|$)/i.test(t.url) ? 'mp3' : settings.ext;
+      if (ext === 'wav') {
+        try {
+          bytes = await toWav(bytes);
+        } catch (e) {
+          throw new Error('no se pudo convertir a WAV');
+        }
+      }
+      const types = { m4a: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav' };
+      const href = URL.createObjectURL(new Blob([bytes], { type: types[ext] || 'application/octet-stream' }));
+      const a = Object.assign(document.createElement('a'), { href: href, download: fileName(t, ext) });
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -194,6 +374,73 @@
       busy = false;
       render();
     }
+  }
+
+  // --- Aviso de actualizaciones del repo ---
+
+  function cmpVer(a, b) {
+    const pa = String(a).split('.').map(Number);
+    const pb = String(b).split('.').map(Number);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const d = (pa[i] || 0) - (pb[i] || 0);
+      if (d) return d > 0 ? 1 : -1;
+    }
+    return 0;
+  }
+
+  function setNotice(text, href) {
+    const panel = document.getElementById(PANEL_ID);
+    if (!panel) return;
+    const el = panel.querySelector('.notice');
+    el.textContent = '';
+    if (!text) {
+      el.style.display = 'none';
+      return;
+    }
+    el.style.display = 'block';
+    if (href) {
+      const a = document.createElement('a');
+      a.href = href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = text;
+      el.appendChild(a);
+    } else {
+      el.textContent = text;
+    }
+  }
+
+  function setSettingMsg(text) {
+    const panel = document.getElementById(PANEL_ID);
+    if (panel) panel.querySelector('.set-msg').textContent = text;
+  }
+
+  function checkUpdates(manual) {
+    if (!manual && !settings.updates) return;
+    setSettingMsg('Comprobando…');
+    GM_xmlhttpRequest({
+      method: 'GET',
+      url: RAW_SCRIPT + '?t=' + Date.now(),
+      timeout: 15000,
+      onload: function (res) {
+        const m = res.status >= 200 && res.status < 300 && /@version\s+([\d.]+)/.exec(res.responseText || '');
+        if (!m) {
+          setSettingMsg('No se pudo comprobar la versión.');
+          return;
+        }
+        if (cmpVer(m[1], VERSION) > 0) {
+          if (settings.updates) {
+            setNotice('Nueva versión ' + m[1] + ' disponible (tienes ' + VERSION + '). Ver en GitHub', REPO_URL);
+          }
+          setSettingMsg('Hay una versión nueva: ' + m[1]);
+        } else {
+          setNotice('');
+          setSettingMsg('Estás al día (v' + VERSION + ').');
+        }
+      },
+      onerror: function () { setSettingMsg('No se pudo comprobar (sin conexión).'); },
+      ontimeout: function () { setSettingMsg('No se pudo comprobar (tiempo agotado).'); },
+    });
   }
 
   // --- Panel ---
@@ -209,19 +456,35 @@
       '#' + PANEL_ID + ' .title{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '#' + PANEL_ID + ' .count{font-weight:400;color:#9a9a9a}',
       '#' + PANEL_ID + ' .min{background:#2a2a2a;line-height:18px;padding:0 7px}',
-      '#' + PANEL_ID + '.collapsed .now,#' + PANEL_ID + '.collapsed .list,#' + PANEL_ID + '.collapsed .foot{display:none}',
-      '#' + PANEL_ID + ' .now{padding:8px 10px;border-top:1px solid #2a2a2a}',
-      '#' + PANEL_ID + ' .now-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px;color:#ddd}',
+      '#' + PANEL_ID + ' .gear{background:#2a2a2a;line-height:18px;padding:0 7px}',
+      '#' + PANEL_ID + ' .gear.active{background:#6c47ff}',
+      '#' + PANEL_ID + ' .notice{display:none;padding:6px 10px;background:#2b2450;border-top:1px solid #3a3168;font-size:11px}',
+      '#' + PANEL_ID + ' .notice a{color:#cfc4ff}',
       '#' + PANEL_ID + ' button{font:inherit;color:#fff;background:#333;border:0;border-radius:6px;padding:4px 8px;cursor:pointer}',
       '#' + PANEL_ID + ' button:hover{background:#444}',
       '#' + PANEL_ID + ' button:disabled{opacity:.6;cursor:default}',
+      '#' + PANEL_ID + ' select{background:#222;color:#eee;border:1px solid #444;border-radius:5px;font:inherit;padding:2px 4px}',
+      '#' + PANEL_ID + ' input[type=checkbox]{accent-color:#6c47ff;margin:0}',
       '#' + PANEL_ID + ' .primary{width:100%;background:#6c47ff;padding:6px 8px}',
       '#' + PANEL_ID + ' .primary:hover{background:#7c5cff}',
-      '#' + PANEL_ID + ' .list{max-height:170px;overflow:auto;border-top:1px solid #2a2a2a}',
-      '#' + PANEL_ID + ' .row{display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid #222}',
+      '#' + PANEL_ID + ' .now{padding:8px 10px;border-top:1px solid #2a2a2a}',
+      '#' + PANEL_ID + ' .now-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px;color:#ddd}',
+      '#' + PANEL_ID + ' .list{max-height:190px;overflow:auto;border-top:1px solid #2a2a2a}',
+      '#' + PANEL_ID + ' .row{display:flex;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid #222}',
       '#' + PANEL_ID + ' .row:last-child{border-bottom:0}',
       '#' + PANEL_ID + ' .name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '#' + PANEL_ID + ' .badge{display:inline-block;min-width:14px;text-align:center;margin-right:5px;padding:0 4px;border-radius:8px;background:#6c47ff;color:#fff;font-size:10px;line-height:14px}',
+      '#' + PANEL_ID + ' .del{background:#3a2020;padding:4px 6px}',
+      '#' + PANEL_ID + ' .del:hover{background:#5a2a2a}',
       '#' + PANEL_ID + ' .foot{padding:6px 10px;color:#888;border-top:1px solid #2a2a2a}',
+      '#' + PANEL_ID + ' .settings{display:none;padding:8px 10px;border-top:1px solid #2a2a2a}',
+      '#' + PANEL_ID + '.settings-open .settings{display:block}',
+      '#' + PANEL_ID + '.settings-open .now,#' + PANEL_ID + '.settings-open .list,#' + PANEL_ID + '.settings-open .foot{display:none}',
+      '#' + PANEL_ID + ' .set-row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:7px}',
+      '#' + PANEL_ID + ' .set-row label{display:flex;align-items:center;gap:6px}',
+      '#' + PANEL_ID + ' .set-actions{display:flex;gap:6px;margin-bottom:6px}',
+      '#' + PANEL_ID + ' .set-msg{color:#9a9a9a;font-size:11px;min-height:16px}',
+      '#' + PANEL_ID + '.collapsed .now,#' + PANEL_ID + '.collapsed .list,#' + PANEL_ID + '.collapsed .foot,#' + PANEL_ID + '.collapsed .settings,#' + PANEL_ID + '.collapsed .notice{display:none}',
     ].join('\n');
     document.head.appendChild(st);
   }
@@ -254,22 +517,93 @@
     panel.id = PANEL_ID;
     panel.innerHTML =
       '<div class="head"><span class="title">Suno Saver</span><span class="count"></span>' +
+      '<button type="button" class="gear" title="Ajustes">⚙</button>' +
       '<button type="button" class="min"></button></div>' +
+      '<div class="notice"></div>' +
+      '<div class="settings">' +
+      '<div class="set-row"><span>Extensión al guardar</span>' +
+      '<select class="set-ext"><option value="m4a">M4A (original)</option><option value="wav">WAV (convertido)</option></select></div>' +
+      '<div class="set-row"><label><input type="checkbox" class="set-artist"> Incluir artista en el nombre</label></div>' +
+      '<div class="set-row"><label><input type="checkbox" class="set-updates"> Avisar de nuevas versiones</label></div>' +
+      '<div class="set-row"><span>Pistas en la lista</span>' +
+      '<select class="set-max"><option value="10">10</option><option value="30">30</option><option value="50">50</option><option value="0">Todas</option></select></div>' +
+      '<div class="set-actions"><button type="button" class="set-check">Buscar actualizaciones</button>' +
+      '<button type="button" class="set-clear">Vaciar lista</button></div>' +
+      '<div class="set-msg"></div>' +
+      '</div>' +
       '<div class="now"><div class="now-title">Reproduce una canción…</div>' +
       '<button type="button" class="primary">Guardar canción actual</button></div>' +
       '<div class="list"></div>' +
       '<div class="foot">Descifra lo que ya suena (.m4a). Uso personal.</div>';
-    panel.querySelector('.primary').addEventListener('click', function () {
+
+    const q = function (sel) { return panel.querySelector(sel); };
+
+    q('.primary').addEventListener('click', function () {
       const all = Array.from(tracks.values());
       if (all.length) save(all[all.length - 1]);
     });
+
+    const extSel = q('.set-ext');
+    extSel.value = settings.ext;
+    extSel.addEventListener('change', function () {
+      settings.ext = extSel.value === 'wav' ? 'wav' : 'm4a';
+      saveSettings();
+    });
+
+    const artChk = q('.set-artist');
+    artChk.checked = settings.artist;
+    artChk.addEventListener('change', function () {
+      settings.artist = artChk.checked;
+      saveSettings();
+    });
+
+    const updChk = q('.set-updates');
+    updChk.checked = settings.updates;
+    updChk.addEventListener('change', function () {
+      settings.updates = updChk.checked;
+      saveSettings();
+      if (settings.updates) checkUpdates(false);
+      else setNotice('');
+    });
+
+    const maxSel = q('.set-max');
+    maxSel.value = String(settings.listMax);
+    maxSel.addEventListener('change', function () {
+      settings.listMax = [0, 10, 30, 50].indexOf(Number(maxSel.value)) >= 0 ? Number(maxSel.value) : 30;
+      saveSettings();
+      render();
+    });
+
+    q('.set-check').addEventListener('click', function () { checkUpdates(true); });
+    q('.set-clear').addEventListener('click', function () {
+      tracks.clear();
+      hideTip();
+      render();
+    });
+
+    q('.gear').addEventListener('click', function () {
+      settingsOpen = !settingsOpen;
+      if (settingsOpen && ui.collapsed) setCollapsed(panel, false);
+      panel.classList.toggle('settings-open', settingsOpen);
+      q('.gear').classList.toggle('active', settingsOpen);
+      hideTip();
+    });
+
+    q('.min').addEventListener('click', function () {
+      setCollapsed(panel, !ui.collapsed);
+    });
+
+    q('.list').addEventListener('scroll', hideTip);
+
     document.body.appendChild(panel);
+    panel.classList.toggle('settings-open', settingsOpen);
+    q('.gear').classList.toggle('active', settingsOpen);
     setCollapsed(panel, ui.collapsed);
     if (ui.x !== null && ui.y !== null) placePanel(panel, ui.x, ui.y);
 
     // Arrastrar desde la cabecera.
     let drag = null;
-    const head = panel.querySelector('.head');
+    const head = q('.head');
     head.addEventListener('pointerdown', function (e) {
       if (e.target.closest('button')) return;
       const r = panel.getBoundingClientRect();
@@ -289,9 +623,6 @@
     };
     head.addEventListener('pointerup', endDrag);
     head.addEventListener('pointercancel', endDrag);
-    panel.querySelector('.min').addEventListener('click', function () {
-      setCollapsed(panel, !ui.collapsed);
-    });
     return panel;
   }
 
@@ -302,10 +633,25 @@
 
   function render() {
     if (!document.body) return;
+    hideTip();
     injectStyle();
     const panel = ensurePanel();
     const list = Array.from(tracks.values());
     const current = list[list.length - 1] || null;
+
+    // Numeración para pistas con el mismo nombre.
+    const counts = {};
+    list.forEach(function (t) {
+      const k = label(t);
+      counts[k] = (counts[k] || 0) + 1;
+    });
+    const seen = {};
+    const ords = list.map(function (t) {
+      const k = label(t);
+      if (counts[k] < 2) return 0;
+      seen[k] = (seen[k] || 0) + 1;
+      return seen[k];
+    });
 
     panel.querySelector('.count').textContent = list.length
       ? list.length + ' pista' + (list.length === 1 ? '' : 's')
@@ -318,20 +664,45 @@
 
     const box = panel.querySelector('.list');
     box.textContent = '';
-    list.slice(-30).reverse().forEach(function (t) {
+    const max = settings.listMax > 0 ? settings.listMax : list.length;
+    const start = Math.max(0, list.length - max);
+    for (let i = list.length - 1; i >= start; i--) {
+      const t = list[i];
       const row = document.createElement('div');
       row.className = 'row';
+
       const name = document.createElement('span');
       name.className = 'name';
-      name.textContent = label(t);
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = busy ? '…' : 'Guardar';
-      btn.disabled = busy;
-      btn.addEventListener('click', function () { save(t); });
-      row.append(name, btn);
+      if (ords[i]) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = String(ords[i]);
+        name.appendChild(badge);
+      }
+      name.appendChild(document.createTextNode(label(t)));
+      name.addEventListener('mouseenter', function () { showTip(t, name); });
+      name.addEventListener('mouseleave', hideTip);
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.textContent = busy ? '…' : 'Guardar';
+      saveBtn.disabled = busy;
+      saveBtn.addEventListener('click', function () { save(t); });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'del';
+      delBtn.title = 'Quitar de la lista';
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', function () {
+        tracks.delete(t.url);
+        hideTip();
+        render();
+      });
+
+      row.append(name, saveBtn, delBtn);
       box.appendChild(row);
-    });
+    }
   }
 
   // --- Arranque ---
@@ -353,8 +724,10 @@
     const panel = document.getElementById(PANEL_ID);
     if (panel && ui.x !== null && ui.y !== null) placePanel(panel, ui.x, ui.y);
   });
+  window.addEventListener('scroll', hideTip, true);
   setInterval(function () {
     refreshMeta();
     if (document.body && !document.getElementById(PANEL_ID)) render();
   }, 1500);
+  checkUpdates(false);
 })();

@@ -37,13 +37,21 @@ Comprobado fuera del navegador (Node + WebCrypto) con el clip `cb35c04b-bf7d-49d
 5. Reproduce una canción. Aparece un panel abajo a la derecha con la lista de pistas detectadas.
 6. Pulsa **Guardar canción actual** o **Guardar** en la fila que quieras.
 
-El panel se arrastra desde la cabecera. El botón **–** lo minimiza y **+** lo vuelve a abrir. El navegador guarda la posición y el estado.
+### Panel
+
+- **Guardar canción actual** baja la última pista detectada. Cada fila tiene **Guardar** y **×** para quitarla de la lista.
+- Si dos pistas tienen el mismo nombre, llevan una etiqueta numerada (1, 2, …). Si se borra una, se renumeran.
+- Al pasar el ratón por una pista se ve su duración y la versión de Suno. El script pide esos datos a `https://studio-api.prod.suno.com/api/clip/<id>` (funciona sin sesión): `metadata.duration` y `major_model_version`.
+- El botón **⚙** abre los ajustes: extensión al guardar (M4A original o WAV convertido en el navegador), incluir artista en el nombre, avisar de nuevas versiones, pistas visibles en la lista y vaciar la lista.
+- El botón **–** minimiza el panel y **+** lo vuelve a abrir. La cabecera sirve para arrastrarlo. El navegador guarda la posición, el estado y los ajustes.
+- Al iniciar, el script lee `@version` del script en GitHub (`raw.githubusercontent.com`) y muestra un aviso si hay una versión nueva. El botón **Buscar actualizaciones** lo comprueba a mano.
 
 ## Notas
 
 - El archivo guardado es Opus dentro de `.m4a` (el mismo audio de la reproducción). Lo leen Chrome, Edge, VLC y la mayoría de reproductores actuales. Si un reproductor antiguo no lo abre, conviértelo:
   `ffmpeg -i cancion.m4a -c:a libmp3lame -q:a 2 cancion.mp3`
-- No da WAV ni stems.
+- El WAV se genera en el navegador con WebAudio (PCM de 16 bits a la frecuencia original) y pesa mucho más que el M4A. No es una descarga oficial de Suno.
+- No da stems.
 - Si Suno cambia el esquema (por ejemplo, quita `glt` anónimo o cambia el AAD), el script dejará de descifrar y avisará con un error.
 - Va contra los términos de Suno. Una copia capturada no es una descarga permitida para uso comercial. Úsalo con tus propias canciones y bajo tu responsabilidad.
 
