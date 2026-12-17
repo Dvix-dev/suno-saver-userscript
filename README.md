@@ -37,6 +37,8 @@ Comprobado fuera del navegador (Node + WebCrypto) con el clip `cb35c04b-bf7d-49d
 5. Reproduce una canción. Aparece un panel abajo a la derecha con la lista de pistas detectadas.
 6. Pulsa **Guardar canción actual** o **Guardar** en la fila que quieras.
 
+El panel se arrastra desde la cabecera. El botón **–** lo minimiza y **+** lo vuelve a abrir. El navegador guarda la posición y el estado.
+
 ## Notas
 
 - El archivo guardado es Opus dentro de `.m4a` (el mismo audio de la reproducción). Lo leen Chrome, Edge, VLC y la mayoría de reproductores actuales. Si un reproductor antiguo no lo abre, conviértelo:

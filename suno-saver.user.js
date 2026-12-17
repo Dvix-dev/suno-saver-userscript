@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Suno Saver
 // @namespace    https://github.com/Dvix-dev/suno-saver-userscript
-// @version      1.3.0
+// @version      1.4.0
 // @description  Detecta el audio que Suno ya reproduce, lo descifra (esquema Mango) y lo guarda como .m4a.
 // @homepageURL  https://github.com/Dvix-dev/suno-saver-userscript
 // @supportURL   https://github.com/Dvix-dev/suno-saver-userscript/issues
@@ -21,7 +21,27 @@
   const STYLE_ID = 'suno-saver-style';
   const RIGHTS_URL = 'https://suno.com/a/api/mango/rights';
   const tracks = new Map(); // url -> { url, clipId, title, artist }
+  const UI_KEY = 'suno-saver:ui';
   let busy = false;
+
+  function loadUi() {
+    try {
+      const s = JSON.parse(localStorage.getItem(UI_KEY) || '{}');
+      return {
+        x: typeof s.x === 'number' ? s.x : null,
+        y: typeof s.y === 'number' ? s.y : null,
+        collapsed: !!s.collapsed,
+      };
+    } catch (e) {
+      return { x: null, y: null, collapsed: false };
+    }
+  }
+
+  function saveUi() {
+    try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch (e) { /* sin almacenamiento */ }
+  }
+
+  const ui = loadUi();
 
   // --- Detección ---
 
@@ -183,9 +203,13 @@
     const st = document.createElement('style');
     st.id = STYLE_ID;
     st.textContent = [
-      '#' + PANEL_ID + '{position:fixed;right:14px;bottom:14px;z-index:2147483647;width:290px;background:#141414;color:#f2f2f2;border:1px solid #333;border-radius:10px;font:12px/1.4 system-ui,sans-serif;overflow:hidden}',
-      '#' + PANEL_ID + ' .head{display:flex;justify-content:space-between;padding:8px 10px;background:#1e1e1e;font-weight:600}',
+      '#' + PANEL_ID + '{position:fixed;right:14px;bottom:14px;z-index:2147483647;width:290px;max-width:calc(100vw - 16px);background:#141414;color:#f2f2f2;border:1px solid #333;border-radius:10px;font:12px/1.4 system-ui,sans-serif;overflow:hidden}',
+      '#' + PANEL_ID + '.dragging{opacity:.9}',
+      '#' + PANEL_ID + ' .head{display:flex;align-items:center;gap:6px;padding:6px 6px 6px 10px;background:#1e1e1e;font-weight:600;cursor:grab;touch-action:none;user-select:none}',
+      '#' + PANEL_ID + ' .title{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '#' + PANEL_ID + ' .count{font-weight:400;color:#9a9a9a}',
+      '#' + PANEL_ID + ' .min{background:#2a2a2a;line-height:18px;padding:0 7px}',
+      '#' + PANEL_ID + '.collapsed .now,#' + PANEL_ID + '.collapsed .list,#' + PANEL_ID + '.collapsed .foot{display:none}',
       '#' + PANEL_ID + ' .now{padding:8px 10px;border-top:1px solid #2a2a2a}',
       '#' + PANEL_ID + ' .now-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px;color:#ddd}',
       '#' + PANEL_ID + ' button{font:inherit;color:#fff;background:#333;border:0;border-radius:6px;padding:4px 8px;cursor:pointer}',
@@ -202,13 +226,35 @@
     document.head.appendChild(st);
   }
 
+  function placePanel(panel, x, y) {
+    const w = panel.offsetWidth || 290;
+    const h = panel.offsetHeight || 40;
+    ui.x = Math.max(0, Math.min(Math.round(x), Math.max(0, window.innerWidth - w)));
+    ui.y = Math.max(0, Math.min(Math.round(y), Math.max(0, window.innerHeight - h)));
+    panel.style.left = ui.x + 'px';
+    panel.style.top = ui.y + 'px';
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+  }
+
+  function setCollapsed(panel, value) {
+    ui.collapsed = !!value;
+    panel.classList.toggle('collapsed', ui.collapsed);
+    const btn = panel.querySelector('.min');
+    btn.textContent = ui.collapsed ? '+' : '–';
+    btn.title = ui.collapsed ? 'Mostrar panel' : 'Minimizar panel';
+    if (ui.x !== null && ui.y !== null) placePanel(panel, ui.x, ui.y);
+    saveUi();
+  }
+
   function ensurePanel() {
     let panel = document.getElementById(PANEL_ID);
     if (panel) return panel;
     panel = document.createElement('div');
     panel.id = PANEL_ID;
     panel.innerHTML =
-      '<div class="head">Suno Saver <span class="count"></span></div>' +
+      '<div class="head"><span class="title">Suno Saver</span><span class="count"></span>' +
+      '<button type="button" class="min"></button></div>' +
       '<div class="now"><div class="now-title">Reproduce una canción…</div>' +
       '<button type="button" class="primary">Guardar canción actual</button></div>' +
       '<div class="list"></div>' +
@@ -218,6 +264,34 @@
       if (all.length) save(all[all.length - 1]);
     });
     document.body.appendChild(panel);
+    setCollapsed(panel, ui.collapsed);
+    if (ui.x !== null && ui.y !== null) placePanel(panel, ui.x, ui.y);
+
+    // Arrastrar desde la cabecera.
+    let drag = null;
+    const head = panel.querySelector('.head');
+    head.addEventListener('pointerdown', function (e) {
+      if (e.target.closest('button')) return;
+      const r = panel.getBoundingClientRect();
+      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+      head.setPointerCapture(e.pointerId);
+      panel.classList.add('dragging');
+      e.preventDefault();
+    });
+    head.addEventListener('pointermove', function (e) {
+      if (drag) placePanel(panel, e.clientX - drag.dx, e.clientY - drag.dy);
+    });
+    const endDrag = function () {
+      if (!drag) return;
+      drag = null;
+      panel.classList.remove('dragging');
+      saveUi();
+    };
+    head.addEventListener('pointerup', endDrag);
+    head.addEventListener('pointercancel', endDrag);
+    panel.querySelector('.min').addEventListener('click', function () {
+      setCollapsed(panel, !ui.collapsed);
+    });
     return panel;
   }
 
@@ -275,6 +349,10 @@
     scanAudioElements();
     refreshMeta();
   }, true);
+  window.addEventListener('resize', function () {
+    const panel = document.getElementById(PANEL_ID);
+    if (panel && ui.x !== null && ui.y !== null) placePanel(panel, ui.x, ui.y);
+  });
   setInterval(function () {
     refreshMeta();
     if (document.body && !document.getElementById(PANEL_ID)) render();
