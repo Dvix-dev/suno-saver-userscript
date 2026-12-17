@@ -34,23 +34,23 @@ Comprobado fuera del navegador (Node + WebCrypto) con el clip `cb35c04b-bf7d-49d
 2. Abre el panel de Tampermonkey → **Crear un script nuevo**.
 3. Borra el contenido de ejemplo y pega `suno-saver.user.js`.
 4. Guarda (Ctrl+S) y recarga `https://suno.com/`.
-5. Reproduce una canción. Aparece un panel abajo a la izquierda con la lista de pistas detectadas.
+5. Reproduce una canción. Aparece un panel abajo a la derecha con la lista de pistas detectadas.
 6. Pulsa **Guardar canción actual** o **Guardar** en la fila que quieras.
 
 ### Panel
 
 - **Guardar canción actual** baja la última pista detectada. Cada fila tiene **Guardar** y **×** para quitarla de la lista.
-- Si dos pistas tienen el mismo nombre, llevan una etiqueta numerada (1, 2, …). Si se borra una, se renumeran.
+- En la lista solo se ve el título (sin el nombre de usuario). Si dos pistas tienen el mismo título, llevan una etiqueta numerada (1, 2, …). Si se borra una, se renumeran.
 - Al pasar el ratón por una pista se ve su duración y la versión de Suno. El script pide esos datos a `https://studio-api.prod.suno.com/api/clip/<id>` (funciona sin sesión): `metadata.duration` y `major_model_version`.
-- El botón **⚙** abre los ajustes: extensión al guardar (M4A original, MP4 original o WAV convertido en el navegador), incluir artista en el nombre, avisar de nuevas versiones, actualizar automáticamente, pistas visibles en la lista y vaciar la lista.
-- El botón **–** minimiza el panel y **+** lo vuelve a abrir. La cabecera sirve para arrastrarlo. Un doble clic rápido en la cabecera lo devuelve a la esquina de abajo a la izquierda. El navegador guarda la posición, el estado y los ajustes.
+- El botón **⚙** abre los ajustes: extensión al guardar (M4A original, MP3 convertido o WAV convertido en el navegador), incluir artista en el nombre, avisar de nuevas versiones, actualizar automáticamente, pistas visibles en la lista y vaciar la lista.
+- El botón **–** minimiza el panel y **+** lo vuelve a abrir. La cabecera sirve para arrastrarlo. Un doble clic rápido en la cabecera lo devuelve a la esquina de abajo a la derecha. El navegador guarda la posición, el estado y los ajustes.
 - Al iniciar, si la casilla **Avisar de nuevas versiones** está marcada, el script lee `@version` del script en GitHub (`raw.githubusercontent.com`). Con **Actualizar automáticamente** marcada (solo se puede marcar si la anterior lo está), abre la actualización en Tampermonkey sin preguntar. Si no está marcada, muestra un aviso y pregunta si quiere actualizar. El botón **Buscar actualizaciones** lo comprueba a mano.
 
 ## Notas
 
-- El archivo guardado es Opus dentro de `.m4a` o `.mp4` (el mismo audio de la reproducción; las dos extensiones usan el contenedor MP4). Lo leen Chrome, Edge, VLC y la mayoría de reproductores actuales. Si un reproductor antiguo no lo abre, conviértelo:
+- El archivo guardado es Opus dentro de `.m4a` (el mismo audio de la reproducción). Lo leen Chrome, Edge, VLC y la mayoría de reproductores actuales. Si un reproductor antiguo no lo abre, conviértelo:
   `ffmpeg -i cancion.m4a -c:a libmp3lame -q:a 2 cancion.mp3`
-- El WAV se genera en el navegador con WebAudio (PCM de 16 bits a la frecuencia original) y pesa mucho más que el M4A. No es una descarga oficial de Suno.
+- El MP3 (192 kb/s) y el WAV (PCM de 16 bits a la frecuencia original) se generan en el navegador con WebAudio. El MP3 usa el codificador `lamejs`, que el script carga de `cdn.jsdelivr.net` la primera vez que se pide un MP3. El WAV pesa mucho más que el M4A. No es una descarga oficial de Suno.
 - No da stems.
 - Si Suno cambia el esquema (por ejemplo, quita `glt` anónimo o cambia el AAD), el script dejará de descifrar y avisará con un error.
 - Va contra los términos de Suno. Una copia capturada no es una descarga permitida para uso comercial. Úsalo con tus propias canciones y bajo tu responsabilidad.

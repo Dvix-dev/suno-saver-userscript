@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Suno Saver
 // @namespace    https://github.com/Dvix-dev/suno-saver-userscript
-// @version      1.7.0
-// @description  Detecta el audio que Suno ya reproduce, lo descifra (esquema Mango) y lo guarda como .m4a, .mp4 o .wav.
+// @version      1.8.0
+// @description  Detecta el audio que Suno ya reproduce, lo descifra (esquema Mango) y lo guarda como .m4a, .mp3 o .wav.
 // @homepageURL  https://github.com/Dvix-dev/suno-saver-userscript
 // @supportURL   https://github.com/Dvix-dev/suno-saver-userscript/issues
 // @updateURL    https://raw.githubusercontent.com/Dvix-dev/suno-saver-userscript/main/suno-saver.user.js
@@ -18,7 +18,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.7.0';
+  const VERSION = '1.8.0';
   const PANEL_ID = 'suno-saver-panel';
   const STYLE_ID = 'suno-saver-style';
   const TIP_ID = 'suno-saver-tip';
@@ -26,6 +26,7 @@
   const CLIP_API = 'https://studio-api.prod.suno.com/api/clip/';
   const REPO_URL = 'https://github.com/Dvix-dev/suno-saver-userscript';
   const RAW_SCRIPT = 'https://raw.githubusercontent.com/Dvix-dev/suno-saver-userscript/main/suno-saver.user.js';
+  const LAME_URL = 'https://cdn.jsdelivr.net/npm/@breezystack/lamejs@1.2.7/dist/lamejs.iife.min.js';
   const UI_KEY = 'suno-saver:ui';
   const SETTINGS_KEY = 'suno-saver:settings';
 
@@ -61,8 +62,9 @@
       const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
       const max = Number(s.listMax);
       const updates = s.updates !== false;
+      const ext = s.ext === 'mp4' ? 'mp3' : s.ext;
       return {
-        ext: ['m4a', 'mp4', 'wav'].indexOf(s.ext) >= 0 ? s.ext : 'm4a',
+        ext: ['m4a', 'mp3', 'wav'].indexOf(ext) >= 0 ? ext : 'm4a',
         artist: s.artist !== false,
         updates: updates,
         autoUpdate: updates && s.autoUpdate === true,
@@ -344,6 +346,73 @@
     }
   }
 
+  // Codificador MP3 (lamejs): se carga de jsDelivr la primera vez que hace falta.
+  let lameLoading = null;
+  function loadLame() {
+    if (lameLoading) return lameLoading;
+    lameLoading = new Promise(function (resolve, reject) {
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url: LAME_URL,
+        timeout: 30000,
+        onload: function (res) {
+          if (res.status < 200 || res.status >= 300) return reject(new Error('MP3: HTTP ' + res.status));
+          try {
+            const lame = new Function(res.responseText + '\n; return lamejs;')();
+            if (!lame || !lame.Mp3Encoder) return reject(new Error('MP3: codificador no válido'));
+            resolve(lame);
+          } catch (e) {
+            reject(e);
+          }
+        },
+        onerror: function () { reject(new Error('MP3: error de red')); },
+        ontimeout: function () { reject(new Error('MP3: tiempo agotado')); },
+      });
+    });
+    lameLoading.catch(function () { lameLoading = null; });
+    return lameLoading;
+  }
+
+  function toInt16(f32) {
+    const out = new Int16Array(f32.length);
+    for (let i = 0; i < f32.length; i++) {
+      const s = Math.max(-1, Math.min(1, f32[i]));
+      out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    return out;
+  }
+
+  // Convierte el audio a MP3 192 kb/s (estéreo o mono) con WebAudio y lamejs.
+  async function toMp3(bytes) {
+    const lamejs = await loadLame();
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
+    let buf;
+    try {
+      buf = await ctx.decodeAudioData(bytes.slice().buffer);
+    } finally {
+      if (ctx.close) ctx.close();
+    }
+    const ch = Math.min(2, buf.numberOfChannels);
+    const enc = new lamejs.Mp3Encoder(ch, buf.sampleRate, 192);
+    const L = buf.getChannelData(0);
+    const R = ch > 1 ? buf.getChannelData(1) : null;
+    const BLOCK = 1152;
+    const chunks = [];
+    let total = 0;
+    for (let i = 0; i < L.length; i += BLOCK) {
+      const l = toInt16(L.subarray(i, i + BLOCK));
+      const out = R ? enc.encodeBuffer(l, toInt16(R.subarray(i, i + BLOCK))) : enc.encodeBuffer(l);
+      if (out.length) { chunks.push(out); total += out.length; }
+    }
+    const end = enc.flush();
+    if (end.length) { chunks.push(end); total += end.length; }
+    const res = new Uint8Array(total);
+    let off = 0;
+    chunks.forEach(function (c) { res.set(c, off); off += c.length; });
+    return res;
+  }
+
   async function save(t) {
     if (busy) return;
     busy = true;
@@ -363,8 +432,15 @@
         } catch (e) {
           throw new Error('no se pudo convertir a WAV');
         }
+      } else if (ext === 'mp3') {
+        try {
+          bytes = await toMp3(bytes);
+        } catch (e) {
+          const why = e && e.message ? e.message : '';
+          throw new Error('no se pudo convertir a MP3' + (why ? ' (' + why + ')' : ''));
+        }
       }
-      const types = { m4a: 'audio/mp4', mp4: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav' };
+      const types = { m4a: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav' };
       const href = URL.createObjectURL(new Blob([bytes], { type: types[ext] || 'application/octet-stream' }));
       const a = Object.assign(document.createElement('a'), { href: href, download: fileName(t, ext) });
       document.body.appendChild(a);
@@ -472,7 +548,7 @@
     const st = document.createElement('style');
     st.id = STYLE_ID;
     st.textContent = [
-      '#' + PANEL_ID + '{position:fixed;left:14px;bottom:14px;z-index:2147483647;width:290px;max-width:calc(100vw - 16px);background:#141414;color:#f2f2f2;border:1px solid #333;border-radius:10px;font:12px/1.4 system-ui,sans-serif;overflow:hidden}',
+      '#' + PANEL_ID + '{position:fixed;right:14px;bottom:14px;z-index:2147483647;width:290px;max-width:calc(100vw - 16px);background:#141414;color:#f2f2f2;border:1px solid #333;border-radius:10px;font:12px/1.4 system-ui,sans-serif;overflow:hidden}',
       '#' + PANEL_ID + '.dragging{opacity:.9}',
       '#' + PANEL_ID + ' .head{display:flex;align-items:center;gap:6px;padding:6px 6px 6px 10px;background:#1e1e1e;font-weight:600;cursor:grab;touch-action:none;user-select:none}',
       '#' + PANEL_ID + ' .title{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
@@ -546,7 +622,7 @@
       '<div class="notice"></div>' +
       '<div class="settings">' +
       '<div class="set-row"><span>Extensión al guardar</span>' +
-      '<select class="set-ext"><option value="m4a">M4A (original)</option><option value="mp4">MP4 (original)</option><option value="wav">WAV (convertido)</option></select></div>' +
+      '<select class="set-ext"><option value="m4a">M4A (original)</option><option value="mp3">MP3 (convertido)</option><option value="wav">WAV (convertido)</option></select></div>' +
       '<div class="set-row"><label><input type="checkbox" class="set-artist"> Incluir artista en el nombre</label></div>' +
       '<div class="set-row"><label><input type="checkbox" class="set-updates"> Avisar de nuevas versiones</label></div>' +
       '<div class="set-row set-sub"><label><input type="checkbox" class="set-auto"> Actualizar automáticamente</label></div>' +
@@ -559,7 +635,7 @@
       '<div class="now"><div class="now-title">Reproduce una canción…</div>' +
       '<button type="button" class="primary">Guardar canción actual</button></div>' +
       '<div class="list"></div>' +
-      '<div class="foot">Descifra lo que ya suena (.m4a/.mp4). Uso personal.</div>';
+      '<div class="foot">Descifra lo que ya suena (.m4a). Uso personal.</div>';
 
     const q = function (sel) { return panel.querySelector(sel); };
 
@@ -571,7 +647,7 @@
     const extSel = q('.set-ext');
     extSel.value = settings.ext;
     extSel.addEventListener('change', function () {
-      settings.ext = ['m4a', 'mp4', 'wav'].indexOf(extSel.value) >= 0 ? extSel.value : 'm4a';
+      settings.ext = ['m4a', 'mp3', 'wav'].indexOf(extSel.value) >= 0 ? extSel.value : 'm4a';
       saveSettings();
     });
 
@@ -642,14 +718,14 @@
     setCollapsed(panel, ui.collapsed);
     if (ui.x !== null && ui.y !== null) placePanel(panel, ui.x, ui.y);
 
-    // Arrastrar desde la cabecera. Doble clic rápido: volver abajo a la izquierda.
+    // Arrastrar desde la cabecera. Doble clic rápido: volver abajo a la derecha.
     let drag = null;
     let lastDown = 0;
     const head = q('.head');
     const resetPos = function () {
       drag = null;
       panel.classList.remove('dragging');
-      placePanel(panel, 14, Math.max(0, window.innerHeight - (panel.offsetHeight || 40) - 14));
+      placePanel(panel, window.innerWidth - (panel.offsetWidth || 290) - 14, window.innerHeight - (panel.offsetHeight || 40) - 14);
       saveUi();
     };
     head.addEventListener('pointerdown', function (e) {
@@ -683,8 +759,7 @@
   }
 
   function label(t) {
-    if (t.title) return t.artist ? t.artist + ' — ' + t.title : t.title;
-    return t.clipId || 'audio';
+    return t.title || t.clipId || 'audio';
   }
 
   function render() {
