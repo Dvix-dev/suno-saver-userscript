@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Suno Saver
 // @namespace    https://github.com/Dvix-dev/suno-saver-userscript
-// @version      1.5.0
-// @description  Detecta el audio que Suno ya reproduce, lo descifra (esquema Mango) y lo guarda como .m4a o .wav.
+// @version      1.6.0
+// @description  Detecta el audio que Suno ya reproduce, lo descifra (esquema Mango) y lo guarda como .m4a, .mp4 o .wav.
 // @homepageURL  https://github.com/Dvix-dev/suno-saver-userscript
 // @supportURL   https://github.com/Dvix-dev/suno-saver-userscript/issues
 // @updateURL    https://raw.githubusercontent.com/Dvix-dev/suno-saver-userscript/main/suno-saver.user.js
@@ -17,7 +17,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.5.0';
+  const VERSION = '1.6.0';
   const PANEL_ID = 'suno-saver-panel';
   const STYLE_ID = 'suno-saver-style';
   const TIP_ID = 'suno-saver-tip';
@@ -60,7 +60,7 @@
       const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
       const max = Number(s.listMax);
       return {
-        ext: s.ext === 'wav' ? 'wav' : 'm4a',
+        ext: ['m4a', 'mp4', 'wav'].indexOf(s.ext) >= 0 ? s.ext : 'm4a',
         artist: s.artist !== false,
         updates: s.updates !== false,
         listMax: [0, 10, 30, 50].indexOf(max) >= 0 ? max : 30,
@@ -361,7 +361,7 @@
           throw new Error('no se pudo convertir a WAV');
         }
       }
-      const types = { m4a: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav' };
+      const types = { m4a: 'audio/mp4', mp4: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav' };
       const href = URL.createObjectURL(new Blob([bytes], { type: types[ext] || 'application/octet-stream' }));
       const a = Object.assign(document.createElement('a'), { href: href, download: fileName(t, ext) });
       document.body.appendChild(a);
@@ -450,7 +450,7 @@
     const st = document.createElement('style');
     st.id = STYLE_ID;
     st.textContent = [
-      '#' + PANEL_ID + '{position:fixed;right:14px;bottom:14px;z-index:2147483647;width:290px;max-width:calc(100vw - 16px);background:#141414;color:#f2f2f2;border:1px solid #333;border-radius:10px;font:12px/1.4 system-ui,sans-serif;overflow:hidden}',
+      '#' + PANEL_ID + '{position:fixed;left:14px;bottom:14px;z-index:2147483647;width:290px;max-width:calc(100vw - 16px);background:#141414;color:#f2f2f2;border:1px solid #333;border-radius:10px;font:12px/1.4 system-ui,sans-serif;overflow:hidden}',
       '#' + PANEL_ID + '.dragging{opacity:.9}',
       '#' + PANEL_ID + ' .head{display:flex;align-items:center;gap:6px;padding:6px 6px 6px 10px;background:#1e1e1e;font-weight:600;cursor:grab;touch-action:none;user-select:none}',
       '#' + PANEL_ID + ' .title{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
@@ -522,7 +522,7 @@
       '<div class="notice"></div>' +
       '<div class="settings">' +
       '<div class="set-row"><span>Extensión al guardar</span>' +
-      '<select class="set-ext"><option value="m4a">M4A (original)</option><option value="wav">WAV (convertido)</option></select></div>' +
+      '<select class="set-ext"><option value="m4a">M4A (original)</option><option value="mp4">MP4 (original)</option><option value="wav">WAV (convertido)</option></select></div>' +
       '<div class="set-row"><label><input type="checkbox" class="set-artist"> Incluir artista en el nombre</label></div>' +
       '<div class="set-row"><label><input type="checkbox" class="set-updates"> Avisar de nuevas versiones</label></div>' +
       '<div class="set-row"><span>Pistas en la lista</span>' +
@@ -534,7 +534,7 @@
       '<div class="now"><div class="now-title">Reproduce una canción…</div>' +
       '<button type="button" class="primary">Guardar canción actual</button></div>' +
       '<div class="list"></div>' +
-      '<div class="foot">Descifra lo que ya suena (.m4a). Uso personal.</div>';
+      '<div class="foot">Descifra lo que ya suena (.m4a/.mp4). Uso personal.</div>';
 
     const q = function (sel) { return panel.querySelector(sel); };
 
@@ -546,7 +546,7 @@
     const extSel = q('.set-ext');
     extSel.value = settings.ext;
     extSel.addEventListener('change', function () {
-      settings.ext = extSel.value === 'wav' ? 'wav' : 'm4a';
+      settings.ext = ['m4a', 'mp4', 'wav'].indexOf(extSel.value) >= 0 ? extSel.value : 'm4a';
       saveSettings();
     });
 
@@ -601,17 +601,33 @@
     setCollapsed(panel, ui.collapsed);
     if (ui.x !== null && ui.y !== null) placePanel(panel, ui.x, ui.y);
 
-    // Arrastrar desde la cabecera.
+    // Arrastrar desde la cabecera. Doble clic rápido: volver abajo a la izquierda.
     let drag = null;
+    let lastDown = 0;
     const head = q('.head');
+    const resetPos = function () {
+      drag = null;
+      panel.classList.remove('dragging');
+      placePanel(panel, 14, Math.max(0, window.innerHeight - (panel.offsetHeight || 40) - 14));
+      saveUi();
+    };
     head.addEventListener('pointerdown', function (e) {
       if (e.target.closest('button')) return;
+      const now = Date.now();
+      if (now - lastDown < 400) {
+        lastDown = 0;
+        resetPos();
+        e.preventDefault();
+        return;
+      }
+      lastDown = now;
       const r = panel.getBoundingClientRect();
       drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
       head.setPointerCapture(e.pointerId);
       panel.classList.add('dragging');
       e.preventDefault();
     });
+    head.addEventListener('dblclick', resetPos);
     head.addEventListener('pointermove', function (e) {
       if (drag) placePanel(panel, e.clientX - drag.dx, e.clientY - drag.dy);
     });
