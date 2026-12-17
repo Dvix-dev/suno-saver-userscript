@@ -44,7 +44,7 @@ Comprobado fuera del navegador (Node + WebCrypto) con el clip `cb35c04b-bf7d-49d
 - Al pasar el ratón por una pista se ve su duración y la versión de Suno. El script pide esos datos a `https://studio-api.prod.suno.com/api/clip/<id>` (funciona sin sesión): `metadata.duration` y `major_model_version`.
 - El botón **⚙** abre los ajustes: extensión al guardar (M4A original, MP3 convertido o WAV convertido en el navegador), incluir artista en el nombre, avisar de nuevas versiones, actualizar automáticamente, pistas visibles en la lista y vaciar la lista.
 - El botón **–** minimiza el panel y **+** lo vuelve a abrir. La cabecera sirve para arrastrarlo. Un doble clic rápido en la cabecera lo devuelve a la esquina de abajo a la derecha. El navegador guarda la posición, el estado y los ajustes.
-- Al iniciar, si la casilla **Avisar de nuevas versiones** está marcada, el script lee `@version` del script en GitHub (`raw.githubusercontent.com`). Con **Actualizar automáticamente** marcada (solo se puede marcar si la anterior lo está), abre la actualización en Tampermonkey sin preguntar. Si no está marcada, muestra un aviso y pregunta si quiere actualizar. El botón **Buscar actualizaciones** lo comprueba a mano.
+- Al iniciar, si la casilla **Avisar de nuevas versiones** está marcada, el script lee `@version` del script en GitHub (`raw.githubusercontent.com`). Con **Actualizar automáticamente** marcada (solo se puede marcar si la anterior lo está), abre la actualización en Tampermonkey sin preguntar. Si no está marcada, muestra un aviso y pregunta si quiere actualizar. Al volver a la pestaña de Suno después de instalar, la página se recarga sola para aplicar la versión nueva. El botón **Buscar actualizaciones** lo comprueba a mano.
 
 ## Notas
 

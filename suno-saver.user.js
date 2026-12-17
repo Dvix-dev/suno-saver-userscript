@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Suno Saver
 // @namespace    https://github.com/Dvix-dev/suno-saver-userscript
-// @version      1.8.0
+// @version      1.8.1
 // @description  Detecta el audio que Suno ya reproduce, lo descifra (esquema Mango) y lo guarda como .m4a, .mp3 o .wav.
 // @homepageURL  https://github.com/Dvix-dev/suno-saver-userscript
 // @supportURL   https://github.com/Dvix-dev/suno-saver-userscript/issues
@@ -18,7 +18,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.8.0';
+  const VERSION = '1.8.1';
   const PANEL_ID = 'suno-saver-panel';
   const STYLE_ID = 'suno-saver-style';
   const TIP_ID = 'suno-saver-tip';
@@ -29,6 +29,7 @@
   const LAME_URL = 'https://cdn.jsdelivr.net/npm/@breezystack/lamejs@1.2.7/dist/lamejs.iife.min.js';
   const UI_KEY = 'suno-saver:ui';
   const SETTINGS_KEY = 'suno-saver:settings';
+  const RELOAD_KEY = 'suno-saver:reload';
 
   const tracks = new Map(); // url -> { url, clipId, title, artist, info }
   let busy = false;
@@ -494,14 +495,31 @@
     if (panel) panel.querySelector('.set-msg').textContent = text;
   }
 
+  let updateAt = 0;
+
   function openUpdate() {
     const url = RAW_SCRIPT + '?t=' + Date.now();
+    try { localStorage.setItem(RELOAD_KEY, '1'); } catch (e) { /* sin almacenamiento */ }
+    updateAt = Date.now();
     try {
       if (typeof GM_openInTab === 'function') GM_openInTab(url, { active: true, insert: true });
       else window.open(url, '_blank', 'noopener');
     } catch (e) {
       window.open(url, '_blank', 'noopener');
     }
+  }
+
+  // Tras abrir la actualización, al volver a la pestaña se recarga la página
+  // para que Tampermonkey cargue la versión nueva.
+  function reloadAfterUpdate() {
+    if (!updateAt || document.visibilityState === 'hidden') return;
+    let pending = false;
+    try { pending = !!localStorage.getItem(RELOAD_KEY); } catch (e) { /* sin almacenamiento */ }
+    if (!pending) { updateAt = 0; return; }
+    if (Date.now() - updateAt < 1500) return;
+    updateAt = 0;
+    try { localStorage.removeItem(RELOAD_KEY); } catch (e) { /* sin almacenamiento */ }
+    location.reload();
   }
 
   function checkUpdates(manual) {
@@ -856,6 +874,9 @@
     if (panel && ui.x !== null && ui.y !== null) placePanel(panel, ui.x, ui.y);
   });
   window.addEventListener('scroll', hideTip, true);
+  try { localStorage.removeItem(RELOAD_KEY); } catch (e) { /* sin almacenamiento */ }
+  window.addEventListener('focus', reloadAfterUpdate);
+  document.addEventListener('visibilitychange', reloadAfterUpdate);
   setInterval(function () {
     refreshMeta();
     if (document.body && !document.getElementById(PANEL_ID)) render();
